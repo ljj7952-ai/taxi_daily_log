@@ -1069,7 +1069,18 @@
       if (val) {
         document.getElementById("workMonth").value = val.slice(0, 7);
       }
+      if (typeof clearTrackerPreview === "function") {
+        clearTrackerPreview();
+      }
+      const pill = document.getElementById("trackStatusPill");
+      if (pill && !isTracking) {
+        pill.textContent = "● 대기 중";
+        pill.className = "status-pill";
+      }
       renderLogs();
+      if (typeof renderSavedTracks === "function") {
+        renderSavedTracks();
+      }
     }
 
     function shiftDate(days) {
@@ -1647,7 +1658,15 @@
 
     function deleteSavedTrack(id) {
       if (!confirm("이 이동 경로 기록을 삭제할까요?")) return;
-      saveAllTracks(loadAllTracks().filter(t => t.id !== id));
+      const targetIdStr = String(id);
+      const remaining = loadAllTracks().filter(t => String(t.id) !== targetIdStr);
+      saveAllTracks(remaining);
+      clearTrackerPreview();
+      const pill = document.getElementById("trackStatusPill");
+      if (pill && !isTracking) {
+        pill.textContent = "● 대기 중";
+        pill.className = "status-pill";
+      }
       renderSavedTracks();
     }
 
