@@ -486,6 +486,10 @@
         <div class="day-batch-bar">
           <button class="primary" onclick="viewSelectedDateTracksOnMap()">🗺️ 그날 모든 회차 한번에 보기</button>
           <button onclick="clearTrackerPreview()">지도 초기화</button>
+          <button onclick="exportTracksCSV()">📊 엑셀(CSV)</button>
+          <button onclick="exportTracksJSON()">백업</button>
+          <button onclick="triggerRestoreTracks()">복원</button>
+          <input type="file" id="restoreTracksFileInput" accept=".json" style="display:none;" onchange="restoreTracksJSON(event)" />
         </div>
       </div>
       <div id="savedTrackList" class="log-list"></div>
@@ -1703,6 +1707,93 @@
         pill.className = "status-pill";
       }
       renderSavedTracks();
+    }
+
+    function exportTracksCSV() {
+      const user = getCurrentUser();
+      const userTracks = loadAllTracks().filter(t => t.user === user);
+      if (userTracks.length === 0) {
+        alert(`[${user}] 사용자의 내보낼 이동 경로 기록이 없습니다.`);
+        return;
+      }
+      const infoMap = enrichUserDayColorInfo(userTracks);
+      const header = ["사용자", "날짜", "시간", "회차", "주행메모", "총이동거리(km)", "평균속도(km/h)", "주행시간", "좌표수", "출발좌표", "도착좌표"];
+      const rows = userTracks.map(t => {
+        const cInfo = infoMap[t.id] || { daySeq: 1 };
+        const pts = Array.isArray(t.points) ? t.points : [];
+        const startPt = pts.length > 0 ? `${pts[0].lat}/${pts[0].lng}` : "";
+        const endPt = pts.length > 0 ? `${pts[pts.length - 1].lat}/${pts[pts.length - 1].lng}` : "";
+        return [
+          `"${String(t.user || "").replace(/"/g, '""')}"`,
+          t.date || "",
+          t.time || "",
+          `${cInfo.daySeq}회차`,
+          `"${String(t.title || "").replace(/"/g, '""')}"`,
+          Number(t.distanceKm || 0).toFixed(2),
+          Number(t.avgSpeedKmh || 0).toFixed(1),
+          formatDuration(t.durationSec || 0),
+          pts.length,
+          startPt,
+          endPt
+        ].join(",");
+      });
+      const csvContent = "\uFEFF" + [header.join(","), ...rows].join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `GPS주행경로_${user}_${getTodayStr()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function exportTracksJSON() {
+      const allTracks = loadAllTracks();
+      if (allTracks.length === 0) {
+        alert("백업할 GPS 이동 경로 기록이 없습니다.");
+        return;
+      }
+      const blob = new Blob([JSON.stringify(allTracks, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `taxi_gps_tracks_backup_${getTodayStr()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function triggerRestoreTracks() {
+      document.getElementById("restoreTracksFileInput").click();
+    }
+
+    function restoreTracksJSON(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        try {
+          const imported = JSON.parse(e.target.result);
+          if (!Array.isArray(imported)) throw new Error("형식 오류");
+          const existing = loadAllTracks();
+          const existingIds = new Set(existing.map(x => String(x.id)));
+          const merged = [...existing];
+          let added = 0;
+          imported.forEach(item => {
+            if (item && item.id && !existingIds.has(String(item.id))) {
+              merged.push(item);
+              added++;
+            }
+          });
+          saveAllTracks(merged);
+          renderUserDropdown();
+          renderSavedTracks();
+          alert(`백업 파일에서 ${added}건의 GPS 이동 경로를 복원했습니다.`);
+        } catch (err) {
+          alert("올바른 GPS 경로 백업(JSON) 파일이 아닙니다.");
+        }
+        event.target.value = "";
+      };
+      reader.readAsText(file);
     }
 
 
