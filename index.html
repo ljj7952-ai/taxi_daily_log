@@ -388,6 +388,7 @@
 
   <main class="main-wrap">
     <!-- 1. 지도 -->
+    <div id="mapScrollAnchor" style="scroll-margin-top: 115px;"></div>
     <div class="map-box">
       <div id="trackerMap"></div>
       <div class="map-floating-tools">
@@ -885,26 +886,31 @@
     }
 
     function scrollToTrackerMap() {
+      const anchorEl = document.getElementById("mapScrollAnchor");
       const mapEl = document.querySelector(".map-box") || document.getElementById("trackerMap");
-      if (!mapEl) return;
+      const targetEl = anchorEl || mapEl;
+      if (!targetEl) return;
 
       const headerEl = document.querySelector("header");
-      const offset = headerEl ? headerEl.offsetHeight + 10 : 12;
+      const offset = (headerEl ? headerEl.offsetHeight : 96) + 8;
 
-      // 1. Scroll window / documentElement / body directly (behavior: "auto" is reliable on mobile browsers)
-      const rect = mapEl.getBoundingClientRect();
+      const rect = targetEl.getBoundingClientRect();
       const curScrollY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
       const targetTop = Math.max(0, rect.top + curScrollY - offset);
 
-      window.scrollTo(0, targetTop);
+      try {
+        window.scrollTo({ top: targetTop, left: 0, behavior: "instant" });
+      } catch (e) {
+        window.scrollTo(0, targetTop);
+      }
       document.documentElement.scrollTop = targetTop;
       document.body.scrollTop = targetTop;
 
-      // 2. Also scroll any scrollable parent element if hosted inside a container/webview
-      let parent = mapEl.parentElement;
+      // Scroll any scrollable ancestor element (webview, iframe wrapper, etc.)
+      let parent = targetEl.parentElement;
       while (parent && parent !== document.body && parent !== document.documentElement) {
         const style = window.getComputedStyle(parent);
-        const canScrollY = (style.overflowY === "auto" || style.overflowY === "scroll") && parent.scrollHeight > parent.clientHeight;
+        const canScrollY = (style.overflowY === "auto" || style.overflowY === "scroll" || style.overflow === "auto" || style.overflow === "scroll") && parent.scrollHeight > parent.clientHeight;
         if (canScrollY) {
           const pRect = parent.getBoundingClientRect();
           parent.scrollTop = Math.max(0, parent.scrollTop + (rect.top - pRect.top) - offset);
@@ -912,14 +918,58 @@
         parent = parent.parentElement;
       }
 
-      // 3. Fallback scrollIntoView
-      try {
-        mapEl.scrollIntoView({ behavior: "auto", block: "nearest" });
-      } catch (e) {}
+      if (anchorEl && typeof anchorEl.scrollIntoView === "function") {
+        try {
+          anchorEl.scrollIntoView({ behavior: "instant", block: "start" });
+        } catch (e) {
+          try { anchorEl.scrollIntoView(true); } catch (e2) {}
+        }
+      }
+    }
+
+    function renderSingleTrackOnMap(item, cInfo) {
+      if (!tMap || !item || !Array.isArray(item.points) || item.points.length === 0) return;
+      tMap.relayout();
+      clearTrackerPreview();
+
+      const path = item.points.map(p => new kakao.maps.LatLng(p.lat, p.lng));
+      tPolyline = new kakao.maps.Polyline({
+        path: path,
+        strokeWeight: 6,
+        strokeColor: cInfo.color,
+        strokeOpacity: 0.95
+      });
+      tPolyline.setMap(tMap);
+
+      const startBadge = new kakao.maps.CustomOverlay({
+        position: path[0],
+        content: `<div style="background:${cInfo.color};color:#0f172a;font-weight:800;font-size:11px;padding:2px 7px;border-radius:10px;border:1.5px solid #0f172a;box-shadow:0 1px 4px rgba(0,0,0,0.55);">${cInfo.daySeq}회 출발</div>`,
+        yAnchor: 1.25
+      });
+      startBadge.setMap(tMap);
+      multiPolylines.push(startBadge);
+
+      if (path.length > 1) {
+        const endBadge = new kakao.maps.CustomOverlay({
+          position: path[path.length - 1],
+          content: `<div style="background:#0f172a;color:${cInfo.color};font-weight:800;font-size:11px;padding:2px 7px;border-radius:10px;border:1.5px solid ${cInfo.color};box-shadow:0 1px 4px rgba(0,0,0,0.55);">${cInfo.daySeq}회 도착</div>`,
+          yAnchor: 1.25
+        });
+        endBadge.setMap(tMap);
+        multiPolylines.push(endBadge);
+      }
+
+      const bounds = new kakao.maps.LatLngBounds();
+      path.forEach(pt => bounds.extend(pt));
+      tMap.setBounds(bounds);
+
+      const pill = document.getElementById("trackStatusPill");
+      if (pill && !isTracking) {
+        pill.textContent = `● ${cInfo.daySeq}회차 경로 표시 중`;
+      }
     }
 
     function viewSavedTrack(id) {
-      initTrackerMapIfNeeded();
       const allUser = loadAllTracks();
       const item = allUser.find(t => String(t.id) === String(id));
       if (!item || !item.points || item.points.length === 0) {
@@ -929,49 +979,32 @@
       const userTracks = allUser.filter(t => t.user === item.user);
       const cInfo = enrichUserDayColorInfo(userTracks)[item.id] || { daySeq: 1, color: "#f97316" };
 
+      // Blur active button first so mobile browser does not fight scroll
+      if (document.activeElement && typeof document.activeElement.blur === "function") {
+        document.activeElement.blur();
+      }
+
       scrollToTrackerMap();
+      requestAnimationFrame(() => scrollToTrackerMap());
 
-      setTimeout(() => {
+      const drawWhenReady = () => {
+        renderSingleTrackOnMap(item, cInfo);
         scrollToTrackerMap();
-        if (!tMap) return;
-        tMap.relayout();
-        clearTrackerPreview();
-        const path = item.points.map(p => new kakao.maps.LatLng(p.lat, p.lng));
-        tPolyline = new kakao.maps.Polyline({
-          path: path,
-          strokeWeight: 6,
-          strokeColor: cInfo.color,
-          strokeOpacity: 0.95
-        });
-        tPolyline.setMap(tMap);
+        setTimeout(() => scrollToTrackerMap(), 120);
+      };
 
-        const startBadge = new kakao.maps.CustomOverlay({
-          position: path[0],
-          content: `<div style="background:${cInfo.color};color:#0f172a;font-weight:800;font-size:11px;padding:2px 7px;border-radius:10px;border:1.5px solid #0f172a;box-shadow:0 1px 4px rgba(0,0,0,0.55);">${cInfo.daySeq}회 출발</div>`,
-          yAnchor: 1.25
-        });
-        startBadge.setMap(tMap);
-        multiPolylines.push(startBadge);
-
-        if (path.length > 1) {
-          const endBadge = new kakao.maps.CustomOverlay({
-            position: path[path.length - 1],
-            content: `<div style="background:#0f172a;color:${cInfo.color};font-weight:800;font-size:11px;padding:2px 7px;border-radius:10px;border:1.5px solid ${cInfo.color};box-shadow:0 1px 4px rgba(0,0,0,0.55);">${cInfo.daySeq}회 도착</div>`,
-            yAnchor: 1.25
+      if (tMap) {
+        setTimeout(drawWhenReady, 80);
+      } else {
+        initTrackerMapIfNeeded();
+        if (typeof kakao !== "undefined" && kakao.maps && typeof kakao.maps.load === "function") {
+          kakao.maps.load(() => {
+            setTimeout(drawWhenReady, 180);
           });
-          endBadge.setMap(tMap);
-          multiPolylines.push(endBadge);
+        } else {
+          setTimeout(drawWhenReady, 250);
         }
-
-        const bounds = new kakao.maps.LatLngBounds();
-        path.forEach(pt => bounds.extend(pt));
-        tMap.setBounds(bounds);
-
-        const pill = document.getElementById("trackStatusPill");
-        if (pill && !isTracking) {
-          pill.textContent = `● ${cInfo.daySeq}회차 경로 표시 중`;
-        }
-      }, 180);
+      }
     }
 
     function viewSelectedDateTracksOnMap() {
