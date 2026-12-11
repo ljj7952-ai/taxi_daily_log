@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>실시간 GPS · 경로 · 속도 트래커</title>
+  <title>택시 실시간 GPS · 경로 · 속도 트래커</title>
   <script type="text/javascript" src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=291d9dd6bbab35cacfd3ccdfcde1b5f4&libraries=services&autoload=false"></script>
   <meta name="theme-color" content="#1e293b" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -370,7 +370,7 @@
 <body>
   <header>
     <div class="header-top">
-      <h1>🚕실시간 GPS · 경로 · 속도 트래커</h1>
+      <h1>🚕 택시 실시간 GPS · 경로 · 속도 트래커</h1>
       <span id="trackStatusPill" class="status-pill">● 대기 중</span>
     </div>
     <div class="date-nav-row">
@@ -884,6 +884,16 @@
       }).join("");
     }
 
+    function scrollToTrackerMap() {
+      const mapEl = document.querySelector(".map-box") || document.getElementById("trackerMap");
+      if (mapEl) {
+        const headerEl = document.querySelector("header");
+        const offset = headerEl ? headerEl.offsetHeight + 8 : 10;
+        const top = mapEl.getBoundingClientRect().top + window.scrollY - offset;
+        window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      }
+    }
+
     function viewSavedTrack(id) {
       initTrackerMapIfNeeded();
       const allUser = loadAllTracks();
@@ -895,25 +905,48 @@
       const userTracks = allUser.filter(t => t.user === item.user);
       const cInfo = enrichUserDayColorInfo(userTracks)[item.id] || { daySeq: 1, color: "#f97316" };
 
+      scrollToTrackerMap();
+
       setTimeout(() => {
         if (!tMap) return;
+        tMap.relayout();
         clearTrackerPreview();
         const path = item.points.map(p => new kakao.maps.LatLng(p.lat, p.lng));
         tPolyline = new kakao.maps.Polyline({
           path: path,
-          strokeWeight: 5,
+          strokeWeight: 6,
           strokeColor: cInfo.color,
           strokeOpacity: 0.95
         });
         tPolyline.setMap(tMap);
+
+        const startBadge = new kakao.maps.CustomOverlay({
+          position: path[0],
+          content: `<div style="background:${cInfo.color};color:#0f172a;font-weight:800;font-size:11px;padding:2px 7px;border-radius:10px;border:1.5px solid #0f172a;box-shadow:0 1px 4px rgba(0,0,0,0.55);">${cInfo.daySeq}회 출발</div>`,
+          yAnchor: 1.25
+        });
+        startBadge.setMap(tMap);
+        multiPolylines.push(startBadge);
+
+        if (path.length > 1) {
+          const endBadge = new kakao.maps.CustomOverlay({
+            position: path[path.length - 1],
+            content: `<div style="background:#0f172a;color:${cInfo.color};font-weight:800;font-size:11px;padding:2px 7px;border-radius:10px;border:1.5px solid ${cInfo.color};box-shadow:0 1px 4px rgba(0,0,0,0.55);">${cInfo.daySeq}회 도착</div>`,
+            yAnchor: 1.25
+          });
+          endBadge.setMap(tMap);
+          multiPolylines.push(endBadge);
+        }
+
         const bounds = new kakao.maps.LatLngBounds();
         path.forEach(pt => bounds.extend(pt));
         tMap.setBounds(bounds);
+
         const pill = document.getElementById("trackStatusPill");
         if (pill && !isTracking) {
           pill.textContent = `● ${cInfo.daySeq}회차 경로 표시 중`;
         }
-      }, 150);
+      }, 180);
     }
 
     function viewSelectedDateTracksOnMap() {
