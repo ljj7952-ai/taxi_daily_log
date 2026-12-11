@@ -374,6 +374,27 @@
       padding: 8px 10px;
     }
 
+  
+    .color-dot {
+      display: inline-block;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      border: 1px solid rgba(255,255,255,0.35);
+    }
+    .track-title-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .day-batch-bar {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
   </style>
   <meta name="theme-color" content="#1e293b" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -458,7 +479,10 @@
     <div class="card">
       <div class="card-title">
         <span id="savedTracksTitle">2. 사용자별 저장된 이동 경로</span>
-        <button onclick="clearTrackerPreview()">지도 초기화</button>
+        <div class="day-batch-bar">
+          <button class="primary" onclick="viewSelectedDateTracksOnMap()">📅 해당일 전체 겹쳐보기</button>
+          <button onclick="clearTrackerPreview()">지도 초기화</button>
+        </div>
       </div>
       <div id="savedTrackList" class="log-list"></div>
     </div>
@@ -1154,7 +1178,63 @@
     });
   </script>
 
+
   <script>
+    const PALETTE_COLORS = [
+      "#38bdf8", "#f97316", "#22c55e", "#e879f9", "#facc15",
+      "#fb7185", "#2dd4bf", "#a78bfa", "#fb923c", "#4ade80",
+      "#60a5fa", "#f472b6", "#f59e0b", "#34d399", "#818cf8",
+      "#ef4444", "#a3e635", "#22d3ee", "#c084fc", "#f87171"
+    ];
+
+    let multiPolylines = [];
+
+    function getColorForIndex(idx) {
+      if (idx < PALETTE_COLORS.length) {
+        return PALETTE_COLORS[idx];
+      }
+      // 20회 이상 넘어가도 황금각(137.508도)으로 색조를 돌려가며 매번 다른 색 생성
+      const hue = Math.round((idx * 137.508) % 360);
+      return `hsl(${hue}, 85%, 58%)`;
+    }
+
+    // 사용자 + 날짜 기준으로 그날 몇 번째 기록인지(0부터 시작) 색상과 순번 계산
+    function enrichUserDayColorInfo(userTracks) {
+      // 오래된 순으로 정렬해 그날 1번째, 2번째, 3번째... 순번 부여
+      const asc = [...userTracks].sort((a, b) => Number(a.id) - Number(b.id));
+      const dayCounters = {};
+      const infoById = {};
+
+      asc.forEach(item => {
+        const dKey = item.date || "날짜미상";
+        const seq0 = dayCounters[dKey] || 0;
+        dayCounters[dKey] = seq0 + 1;
+        infoById[item.id] = {
+          daySeq: seq0 + 1,
+          color: getColorForIndex(seq0)
+        };
+      });
+      return infoById;
+    }
+
+    function clearMultiPolylines() {
+      multiPolylines.forEach(pl => pl.setMap(null));
+      multiPolylines = [];
+    }
+
+    function clearTrackerPreview() {
+      if (tPolyline) { tPolyline.setMap(null); tPolyline = null; }
+      clearMultiPolylines();
+      if (tMarker && !isTracking) { tMarker.setMap(null); tMarker = null; }
+    }
+
+    function getNextColorForCurrentUserToday() {
+      const user = getCurrentUser();
+      const today = getTodayStr();
+      const todayCount = loadAllTracks().filter(t => t.user === user && t.date === today).length;
+      return getColorForIndex(todayCount);
+    }
+
     const USERS_KEY = "taxi_tracker_users_v1";
     const CURRENT_USER_KEY = "taxi_tracker_current_user_v1";
     const TRACKS_KEY = "taxi_tracker_routes_v1";
@@ -1302,14 +1382,15 @@
       document.getElementById("teleElapsed").textContent = `${formatDuration(elapsedSec)} (${trackPoints.length}점)`;
     }
 
-    function redrawActiveTrackMap() {
+    function redrawActiveTrackMap(strokeCol) {
       if (!tMap || trackPoints.length === 0) return;
+      clearMultiPolylines();
       const path = trackPoints.map(p => new kakao.maps.LatLng(p.lat, p.lng));
       if (tPolyline) tPolyline.setMap(null);
       tPolyline = new kakao.maps.Polyline({
         path: path,
         strokeWeight: 5,
-        strokeColor: "#38bdf8",
+        strokeColor: strokeCol || "#38bdf8",
         strokeOpacity: 0.95
       });
       tPolyline.setMap(tMap);
@@ -1374,7 +1455,7 @@
             trackPoints.push({ lat, lng, ts: nowTs });
           }
 
-          redrawActiveTrackMap();
+          redrawActiveTrackMap(getNextColorForCurrentUserToday());
           updateTrackerTelemetry(speedKmh);
         },
         err => {
@@ -1443,6 +1524,7 @@
     function renderSavedTracks() {
       const user = getCurrentUser();
       const all = loadAllTracks().filter(t => t.user === user);
+      const colorInfoMap = enrichUserDayColorInfo(all);
       document.getElementById("savedTracksTitle").textContent = `2. [${user}] 저장된 이동 경로 (${all.length}건)`;
       const el = document.getElementById("savedTrackList");
       if (!el) return;
@@ -1452,43 +1534,91 @@
         return;
       }
 
-      el.innerHTML = all.map(item => `
-        <div class="log-item">
-          <div class="log-top">
-            <span><b>${escapeHtml(item.title)}</b></span>
-            <span>${item.date} ${item.time}</span>
+      el.innerHTML = all.map(item => {
+        const cInfo = colorInfoMap[item.id] || { daySeq: 1, color: "#38bdf8" };
+        return `
+          <div class="log-item">
+            <div class="log-top">
+              <span class="track-title-row">
+                <span class="color-dot" style="background:${cInfo.color};"></span>
+                <b>[${cInfo.daySeq}회차] ${escapeHtml(item.title)}</b>
+              </span>
+              <span>${item.date} ${item.time}</span>
+            </div>
+            <div class="route-line">
+              총 거리: <b>${Number(item.distanceKm || 0).toFixed(2)} km</b> · 평균 속도: <b>${Number(item.avgSpeedKmh || 0).toFixed(1)} km/h</b> · 시간: <b>${formatDuration(item.durationSec || 0)}</b>
+            </div>
+            <div class="log-actions">
+              <button onclick="viewSavedTrack(${item.id})">지도에 경로 보기</button>
+              <button class="danger" onclick="deleteSavedTrack(${item.id})">삭제</button>
+            </div>
           </div>
-          <div class="route-line">
-            총 거리: <b>${Number(item.distanceKm || 0).toFixed(2)} km</b> · 평균 속도: <b>${Number(item.avgSpeedKmh || 0).toFixed(1)} km/h</b> · 시간: <b>${formatDuration(item.durationSec || 0)}</b>
-          </div>
-          <div class="log-actions">
-            <button onclick="viewSavedTrack(${item.id})">지도에 경로 보기</button>
-            <button class="danger" onclick="deleteSavedTrack(${item.id})">삭제</button>
-          </div>
-        </div>
-      `).join("");
+        `;
+      }).join("");
     }
 
     function viewSavedTrack(id) {
       initTrackerMapIfNeeded();
-      const item = loadAllTracks().find(t => t.id === id);
+      const allUser = loadAllTracks();
+      const item = allUser.find(t => t.id === id);
       if (!item || !item.points || item.points.length === 0) {
         alert("표시할 좌표 데이터가 없습니다.");
         return;
       }
+      const userTracks = allUser.filter(t => t.user === item.user);
+      const cInfo = enrichUserDayColorInfo(userTracks)[item.id] || { daySeq: 1, color: "#f97316" };
+
       setTimeout(() => {
         if (!tMap) return;
-        if (tPolyline) tPolyline.setMap(null);
+        clearTrackerPreview();
         const path = item.points.map(p => new kakao.maps.LatLng(p.lat, p.lng));
         tPolyline = new kakao.maps.Polyline({
           path: path,
           strokeWeight: 5,
-          strokeColor: "#f97316",
+          strokeColor: cInfo.color,
           strokeOpacity: 0.95
         });
         tPolyline.setMap(tMap);
         const bounds = new kakao.maps.LatLngBounds();
         path.forEach(pt => bounds.extend(pt));
+        tMap.setBounds(bounds);
+      }, 150);
+    }
+
+    function viewSelectedDateTracksOnMap() {
+      initTrackerMapIfNeeded();
+      const targetDate = document.getElementById("workDate").value || getTodayStr();
+      const user = getCurrentUser();
+      const allUser = loadAllTracks().filter(t => t.user === user);
+      const infoMap = enrichUserDayColorInfo(allUser);
+      const dayTracks = allUser
+        .filter(t => t.date === targetDate && Array.isArray(t.points) && t.points.length > 0)
+        .sort((a, b) => Number(a.id) - Number(b.id));
+
+      if (dayTracks.length === 0) {
+        alert(`[${user}] 사용자의 ${targetDate} 날짜에 지도로 표시할 경로가 없습니다.`);
+        return;
+      }
+
+      setTimeout(() => {
+        if (!tMap) return;
+        clearTrackerPreview();
+        const bounds = new kakao.maps.LatLngBounds();
+
+        dayTracks.forEach(item => {
+          const cInfo = infoMap[item.id] || { daySeq: 1, color: "#38bdf8" };
+          const path = item.points.map(p => new kakao.maps.LatLng(p.lat, p.lng));
+          const pl = new kakao.maps.Polyline({
+            path: path,
+            strokeWeight: 5,
+            strokeColor: cInfo.color,
+            strokeOpacity: 0.92
+          });
+          pl.setMap(tMap);
+          multiPolylines.push(pl);
+          path.forEach(pt => bounds.extend(pt));
+        });
+
         tMap.setBounds(bounds);
       }, 150);
     }
