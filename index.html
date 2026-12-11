@@ -1195,39 +1195,74 @@
 
 
   <script>
-    const PALETTE_COLORS = [
-      "#00E5FF", "#FF5722", "#00E676", "#FFEA00", "#E040FB",
-      "#FF1744", "#2979FF", "#FF9100", "#1DE9B6", "#D500F9",
-      "#76FF03", "#F50057", "#00B0FF", "#FFC400", "#651FFF",
-      "#FF3D00", "#00BFA5", "#C6FF00", "#FF4081", "#3D5AFE",
-      "#FFD740", "#69F0AE", "#EA80FC", "#FF6E40"
+    // 서로 겹치지 않도록 선명하게 구분되는 18가지 대표 색상 (인접 색상 간 색조·명도 대비 극대화)
+    const DISTINCT_BASE_COLORS = [
+      "#00E5FF", // 1: 시안 하늘
+      "#FF5722", // 2: 선명한 주황
+      "#00E676", // 3: 에메랄드 그린
+      "#E040FB", // 4: 보라/마젠타
+      "#FFEA00", // 5: 옐로우
+      "#2979FF", // 6: 로열 블루
+      "#FF1744", // 7: 크림슨 레드
+      "#1DE9B6", // 8: 민트 청록
+      "#FF9100", // 9: 앰버 오렌지
+      "#7C4DFF", // 10: 딥 바이올렛
+      "#AEEA00", // 11: 라임 그린
+      "#FF4081", // 12: 핫 핑크
+      "#00B0FF", // 13: 라이트 블루
+      "#8D6E63", // 14: 따뜻한 브라운
+      "#64DD17", // 15: 비비드 그린
+      "#F50057", // 16: 루비 핑크
+      "#00B8D4", // 17: 딥 시안
+      "#FFD600"  // 18: 골드 옐로우
     ];
 
     let multiPolylines = [];
 
-    function getColorForIndex(idx) {
-      if (idx < PALETTE_COLORS.length) {
-        return PALETTE_COLORS[idx];
+    function getColorForIndex(idx, usedColorsSet) {
+      const used = usedColorsSet || new Set();
+      let candidate = "";
+
+      if (idx < DISTINCT_BASE_COLORS.length) {
+        candidate = DISTINCT_BASE_COLORS[idx];
+      } else {
+        // 18회 초과 시에도 기존 대표색과 겹치지 않는 HSL 색상을 황금각 간격으로 생성
+        const step = idx - DISTINCT_BASE_COLORS.length + 1;
+        const hue = Math.round((step * 137.508 + 25) % 360);
+        const sat = (step % 2 === 0) ? 90 : 78;
+        const light = (step % 3 === 0) ? 52 : ((step % 3 === 1) ? 62 : 46);
+        candidate = `hsl(${hue}, ${sat}%, ${light}%)`;
       }
-      // 20회 이상 넘어가도 황금각(137.508도)으로 색조를 돌려가며 매번 다른 색 생성
-      const hue = Math.round((idx * 137.508) % 360);
-      return `hsl(${hue}, 85%, 58%)`;
+
+      // 혹시라도 이미 같은 날에 쓰인 색상이면 다음 고유 색상을 탐색
+      let guard = 0;
+      while (used.has(candidate) && guard < 120) {
+        guard++;
+        const altHue = Math.round(((idx + guard) * 137.508 + guard * 37) % 360);
+        const altLight = 45 + ((guard * 11) % 24);
+        candidate = `hsl(${altHue}, 88%, ${altLight}%)`;
+      }
+
+      used.add(candidate);
+      return candidate;
     }
 
-    // 사용자 + 날짜 기준으로 그날 몇 번째 기록인지(0부터 시작) 색상과 순번 계산
+    // 사용자 + 날짜 기준으로 그날 몇 번째 기록인지(0부터 시작) 중복 없는 색상과 순번 계산
     function enrichUserDayColorInfo(userTracks) {
-      // 오래된 순으로 정렬해 그날 1번째, 2번째, 3번째... 순번과 고유 색상 부여
       const asc = [...userTracks].sort((a, b) => Number(a.id) - Number(b.id));
       const dayCounters = {};
+      const dayUsedColors = {};
       const infoById = {};
 
       asc.forEach(item => {
         const dKey = String(item.date || "날짜미상").trim();
+        if (!dayUsedColors[dKey]) dayUsedColors[dKey] = new Set();
         const seq0 = dayCounters[dKey] || 0;
         dayCounters[dKey] = seq0 + 1;
+        const color = getColorForIndex(seq0, dayUsedColors[dKey]);
         infoById[item.id] = {
           daySeq: seq0 + 1,
-          color: getColorForIndex(seq0)
+          color: color
         };
       });
       return infoById;
