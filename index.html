@@ -886,12 +886,36 @@
 
     function scrollToTrackerMap() {
       const mapEl = document.querySelector(".map-box") || document.getElementById("trackerMap");
-      if (mapEl) {
-        const headerEl = document.querySelector("header");
-        const offset = headerEl ? headerEl.offsetHeight + 8 : 10;
-        const top = mapEl.getBoundingClientRect().top + window.scrollY - offset;
-        window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      if (!mapEl) return;
+
+      const headerEl = document.querySelector("header");
+      const offset = headerEl ? headerEl.offsetHeight + 10 : 12;
+
+      // 1. Scroll window / documentElement / body directly (behavior: "auto" is reliable on mobile browsers)
+      const rect = mapEl.getBoundingClientRect();
+      const curScrollY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
+      const targetTop = Math.max(0, rect.top + curScrollY - offset);
+
+      window.scrollTo(0, targetTop);
+      document.documentElement.scrollTop = targetTop;
+      document.body.scrollTop = targetTop;
+
+      // 2. Also scroll any scrollable parent element if hosted inside a container/webview
+      let parent = mapEl.parentElement;
+      while (parent && parent !== document.body && parent !== document.documentElement) {
+        const style = window.getComputedStyle(parent);
+        const canScrollY = (style.overflowY === "auto" || style.overflowY === "scroll") && parent.scrollHeight > parent.clientHeight;
+        if (canScrollY) {
+          const pRect = parent.getBoundingClientRect();
+          parent.scrollTop = Math.max(0, parent.scrollTop + (rect.top - pRect.top) - offset);
+        }
+        parent = parent.parentElement;
       }
+
+      // 3. Fallback scrollIntoView
+      try {
+        mapEl.scrollIntoView({ behavior: "auto", block: "nearest" });
+      } catch (e) {}
     }
 
     function viewSavedTrack(id) {
@@ -908,6 +932,7 @@
       scrollToTrackerMap();
 
       setTimeout(() => {
+        scrollToTrackerMap();
         if (!tMap) return;
         tMap.relayout();
         clearTrackerPreview();
